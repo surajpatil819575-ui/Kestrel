@@ -1,0 +1,30 @@
+name: Kestrel CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure Release
+        run: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DKESTREL_STATS=OFF
+
+      - name: Build Release
+        run: cmake --build build/release -j
+
+      - name: Run Unit & Perft Tests
+        run: ./build/release/kestrel_tests
+
+      - name: Run Engine Benchmark
+        run: ./build/release/kestrel bench 7
+
+      - name: Configure & Build Stats Target
+        run: |
+          cmake -S . -B build/stats -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_STATS=ON
+          cmake --build build/stats -j
