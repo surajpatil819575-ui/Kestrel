@@ -46,6 +46,28 @@ void pick_next_move(MoveList& list, int* scores, int idx) {
     }
 }
 
+void pick_next_move_lazy(const Position& pos, MoveList& list, int* scores, int idx, Move tt_move) {
+    while (true) {
+        int best_idx = idx;
+        int best_score = scores[idx];
+        for (int i = idx + 1; i < list.size(); ++i) {
+            if (scores[i] > best_score) {
+                best_score = scores[i];
+                best_idx = i;
+            }
+        }
+        if (best_score >= 950000 && list[best_idx] != tt_move && !see_ge(pos, list[best_idx], 0)) {
+            scores[best_idx] -= 2000000;
+            continue;
+        }
+        if (best_idx != idx) {
+            std::swap(list[idx], list[best_idx]);
+            std::swap(scores[idx], scores[best_idx]);
+        }
+        break;
+    }
+}
+
 std::string format_uci_score(Score score) {
     if (score >= SCORE_MATE_IN_MAX) {
         const int plies = SCORE_MATE - score;
@@ -97,8 +119,7 @@ void Searcher::score_moves(const Position& pos, const MoveList& list, int ply, M
         if (m == tt_move) {
             scores[i] = 2000000;
         } else if (m.is_capture() || m.is_promotion()) {
-            const int mvv_lva = mvv_lva_score(pos, m);
-            scores[i] = see_ge(pos, m, 0) ? (1000000 + mvv_lva) : (-1000000 + mvv_lva);
+            scores[i] = 1000000 + mvv_lva_score(pos, m);
         } else if (m == killers_[ply][0]) {
             scores[i] = 900000;
         } else if (m == killers_[ply][1]) {
@@ -139,14 +160,16 @@ Score Searcher::quiescence(Position& pos, int ply, Score alpha, Score beta) {
     MoveList list;
     movegen::generate_pseudo_captures(pos, list);
     int scores[MAX_MOVES];
-    score_moves(pos, list, ply, Move::none(), scores);
+    for (int i = 0; i < list.size(); ++i) {
+        scores[i] = mvv_lva_score(pos, list[i]);
+    }
 
     for (int i = 0; i < list.size(); ++i) {
         pick_next_move(list, scores, i);
         const Move m = list[i];
 
-        // Skip losing non-promotion captures (SEE < 0, encoded as negative score) when not in check
-        if (!in_check && m.is_capture() && !m.is_promotion() && scores[i] < 0) {
+        // Lazily skip losing non-promotion captures (SEE < 0) when not in check
+        if (!in_check && m.is_capture() && !m.is_promotion() && !see_ge(pos, m, 0)) {
             continue;
         }
 
@@ -248,7 +271,7 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
     Score best_score = -SCORE_INF;
 
     for (int i = 0; i < list.size(); ++i) {
-        pick_next_move(list, scores, i);
+        pick_next_move_lazy(pos, list, scores, i, tt_move);
         const Move m = list[i];
 
         if (!pos.make_move(m)) continue;
