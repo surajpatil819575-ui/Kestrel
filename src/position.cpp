@@ -476,7 +476,7 @@ bool Position::is_repetition(int ply) const {
             ++reps;
             // Inside search tree (from root onward, i <= ply), a single repeat counts as a draw;
             // prior to root (i > ply), require 2 previous occurrences (threefold overall).
-            if (i <= ply || reps >= 2) {
+            if (i < ply || reps >= 2) {
                 return true;
             }
         }
