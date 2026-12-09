@@ -19,3 +19,8 @@ out/
 pgns/
 *.pgn
 baselines/
+config.json
+config_aa_*.json
+config.json
+config_*.json
+*.log
