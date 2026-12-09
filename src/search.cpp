@@ -16,6 +16,12 @@ namespace {
 constexpr int MVV_LVA_VALUES[PIECE_TYPE_NB] = {100, 320, 335, 500, 930, 10000};
 constexpr int SEE_VALUES[PIECE_TYPE_NB] = {100, 320, 335, 500, 930, 20000};
 
+constexpr int RFP_MAX_DEPTH = 6;
+constexpr Score RFP_MARGIN = 80;
+constexpr int FUTILITY_MAX_DEPTH = 3;
+constexpr Score FUTILITY_BASE = 100;
+constexpr Score FUTILITY_MARGIN = 100;
+
 int mvv_lva_score(const Position& pos, Move m) {
     if (m.is_en_passant()) {
         return 100 * 16 - 100;
@@ -243,8 +249,15 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
         }
     }
 
-    // Static evaluation & Null Move Pruning
+    // Static evaluation, Reverse Futility Pruning & Null Move Pruning
     const Score static_eval = in_check ? -SCORE_INF : eval::evaluate(pos);
+
+    if (!is_pv && !in_check && depth <= RFP_MAX_DEPTH &&
+        std::abs(beta) < SCORE_MATE_IN_MAX &&
+        static_eval - RFP_MARGIN * depth >= beta) {
+        return static_eval;
+    }
+
     if (can_null && !is_pv && !in_check && depth >= 3 &&
         pos.has_non_pawn_material(pos.side_to_move()) && static_eval >= beta) {
         STATS_INC(nmp_attempts);
@@ -266,7 +279,13 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
     int scores[MAX_MOVES];
     score_moves(pos, list, ply, tt_move, scores);
 
+    const bool can_futility_prune = !is_pv && !in_check &&
+        depth <= FUTILITY_MAX_DEPTH &&
+        std::abs(alpha) < SCORE_MATE_IN_MAX &&
+        static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha;
+
     int legal_moves = 0;
+    int searched_moves = 0;
     Move best_move = Move::none();
     Score best_score = -SCORE_INF;
 
@@ -277,11 +296,24 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
         if (!pos.make_move(m)) continue;
         ++legal_moves;
 
-        Score score = 0;
         const bool is_quiet = !m.is_capture() && !m.is_promotion();
         const bool gives_check = pos.in_check();
 
-        if (legal_moves == 1) {
+        if (can_futility_prune &&
+            searched_moves > 0 &&
+            is_quiet &&
+            !gives_check &&
+            m != tt_move &&
+            m != killers_[ply][0] &&
+            m != killers_[ply][1]) {
+            pos.unmake_move(m);
+            continue;
+        }
+
+        ++searched_moves;
+        Score score = 0;
+
+        if (searched_moves == 1) {
             score = -negamax(pos, depth - 1, ply + 1, -beta, -alpha, true);
         } else {
             // Late Move Reductions (LMR)
