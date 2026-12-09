@@ -84,4 +84,7 @@ private:
     SearchStats stats_{};
 };
 
+bool see_ge(const Position& pos, Move move, int threshold);
+int see(const Position& pos, Move move);
+
 } // namespace kestrel

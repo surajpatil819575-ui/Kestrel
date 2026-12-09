@@ -49,6 +49,7 @@ public:
         return (pieces(c) & ~(pieces(c, PAWN) | pieces(c, KING))) != 0;
     }
 
+    Bitboard attackers_to(Square sq, Bitboard occ) const;
     bool is_square_attacked(Square sq, Color by) const;
     bool in_check() const { return is_square_attacked(king_square(side_), ~side_); }
 

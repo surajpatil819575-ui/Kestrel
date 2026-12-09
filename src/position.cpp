@@ -257,6 +257,18 @@ std::string Position::pretty() const {
     return ss.str();
 }
 
+Bitboard Position::attackers_to(Square sq, Bitboard occ) const {
+    const Bitboard bishop_queens = pieces(BISHOP) | pieces(QUEEN);
+    const Bitboard rook_queens = pieces(ROOK) | pieces(QUEEN);
+
+    return (bb::pawn_attacks(BLACK, sq) & pieces(WHITE, PAWN)) |
+           (bb::pawn_attacks(WHITE, sq) & pieces(BLACK, PAWN)) |
+           (bb::knight_attacks(sq) & pieces(KNIGHT)) |
+           (bb::king_attacks(sq) & pieces(KING)) |
+           (bb::bishop_attacks(sq, occ) & bishop_queens) |
+           (bb::rook_attacks(sq, occ) & rook_queens);
+}
+
 bool Position::is_square_attacked(Square sq, Color by) const {
     if (bb::pawn_attacks(~by, sq) & pieces(by, PAWN)) return true;
     if (bb::knight_attacks(sq) & pieces(by, KNIGHT)) return true;

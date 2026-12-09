@@ -14,6 +14,7 @@ namespace kestrel {
 namespace {
 
 constexpr int MVV_LVA_VALUES[PIECE_TYPE_NB] = {100, 320, 335, 500, 930, 10000};
+constexpr int SEE_VALUES[PIECE_TYPE_NB] = {100, 320, 335, 500, 930, 20000};
 
 int mvv_lva_score(const Position& pos, Move m) {
     if (m.is_en_passant()) {
@@ -96,7 +97,8 @@ void Searcher::score_moves(const Position& pos, const MoveList& list, int ply, M
         if (m == tt_move) {
             scores[i] = 2000000;
         } else if (m.is_capture() || m.is_promotion()) {
-            scores[i] = 1000000 + mvv_lva_score(pos, m);
+            const int mvv_lva = mvv_lva_score(pos, m);
+            scores[i] = see_ge(pos, m, 0) ? (1000000 + mvv_lva) : (-1000000 + mvv_lva);
         } else if (m == killers_[ply][0]) {
             scores[i] = 900000;
         } else if (m == killers_[ply][1]) {
@@ -132,6 +134,8 @@ Score Searcher::quiescence(Position& pos, int ply, Score alpha, Score beta) {
         return alpha;
     }
 
+    const bool in_check = pos.in_check();
+
     MoveList list;
     movegen::generate_pseudo_captures(pos, list);
     int scores[MAX_MOVES];
@@ -140,6 +144,11 @@ Score Searcher::quiescence(Position& pos, int ply, Score alpha, Score beta) {
     for (int i = 0; i < list.size(); ++i) {
         pick_next_move(list, scores, i);
         const Move m = list[i];
+
+        // Skip losing non-promotion captures (SEE < 0, encoded as negative score) when not in check
+        if (!in_check && m.is_capture() && !m.is_promotion() && scores[i] < 0) {
+            continue;
+        }
 
         if (!pos.make_move(m)) continue;
         const Score score = -quiescence(pos, ply + 1, -beta, -alpha);
@@ -484,6 +493,118 @@ void Searcher::run_bench(int depth) {
               << "Total time (ms) : " << static_cast<int64_t>(ms) << "\n"
               << "Nodes searched  : " << total_nodes << "\n"
               << "Nodes/second    : " << nps << "\n";
+}
+
+bool see_ge(const Position& pos, Move move, int threshold) {
+    if (move.is_none() || move.is_castling() || (!move.is_capture() && !move.is_promotion())) {
+        return 0 >= threshold;
+    }
+
+    const Square from = move.from();
+    const Square to = move.to();
+    const Piece moved_piece = pos.piece_on(from);
+    if (moved_piece == NO_PIECE) {
+        return 0 >= threshold;
+    }
+
+    const Color us = pos.side_to_move();
+    int captured_val = 0;
+    if (move.is_en_passant()) {
+        captured_val = SEE_VALUES[PAWN];
+    } else if (move.is_capture()) {
+        const Piece cap = pos.piece_on(to);
+        if (cap != NO_PIECE) {
+            captured_val = SEE_VALUES[type_of(cap)];
+        }
+    }
+
+    int swap = captured_val - threshold;
+    if (move.is_promotion()) {
+        swap += SEE_VALUES[move.promotion_type()] - SEE_VALUES[PAWN];
+    }
+    if (swap < 0) {
+        return false;
+    }
+
+    const int moved_val = move.is_promotion()
+        ? SEE_VALUES[move.promotion_type()]
+        : SEE_VALUES[type_of(moved_piece)];
+    swap = moved_val - swap;
+    if (swap <= 0) {
+        return true;
+    }
+
+    Bitboard occ = (pos.occupied() ^ bb::square_bb(from)) & ~bb::square_bb(to);
+    if (move.is_en_passant()) {
+        const Square cap_sq = static_cast<Square>(us == WHITE ? to - 8 : to + 8);
+        occ ^= bb::square_bb(cap_sq);
+    }
+
+    const Bitboard diag_sliders = pos.pieces(BISHOP) | pos.pieces(QUEEN);
+    const Bitboard ortho_sliders = pos.pieces(ROOK) | pos.pieces(QUEEN);
+    Bitboard attackers = pos.attackers_to(to, occ);
+
+    int res = 1;
+    Color stm = us;
+
+    while (true) {
+        stm = ~stm;
+        attackers &= occ;
+
+        const Bitboard stm_attackers = attackers & pos.pieces(stm);
+        if (!stm_attackers) {
+            break;
+        }
+
+        // Find least valuable attacker for stm
+        PieceType pt = PAWN;
+        Bitboard bb_att = 0;
+        for (int p = PAWN; p <= KING; ++p) {
+            pt = static_cast<PieceType>(p);
+            bb_att = stm_attackers & pos.pieces(stm, pt);
+            if (bb_att) {
+                break;
+            }
+        }
+
+        // King may only recapture if the opponent has no remaining attackers on `to`
+        if (pt == KING && (attackers & pos.pieces(~stm))) {
+            break;
+        }
+
+        res ^= 1;
+        swap = SEE_VALUES[pt] - swap;
+        if (swap < res) {
+            break;
+        }
+
+        // Remove the attacker from occupancy and uncover any x-ray slider behind it
+        const Square att_sq = bb::lsb(bb_att);
+        occ ^= bb::square_bb(att_sq);
+
+        if (pt == PAWN || pt == BISHOP || pt == QUEEN) {
+            attackers |= bb::bishop_attacks(to, occ) & diag_sliders;
+        }
+        if (pt == ROOK || pt == QUEEN) {
+            attackers |= bb::rook_attacks(to, occ) & ortho_sliders;
+        }
+    }
+
+    return res != 0;
+}
+
+int see(const Position& pos, Move move) {
+    int lo = -25000;
+    int hi = 25000;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo + 1) / 2;
+        if (see_ge(pos, move, mid)) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return lo;
 }
 
 } // namespace kestrel
