@@ -14,6 +14,7 @@ struct StateInfo {
     uint8_t castling = NO_CASTLING;
     Square ep_square = SQ_NONE;
     int halfmove_clock = 0;
+    int plies_from_null = 0;
     Piece captured = NO_PIECE;
 };
 
@@ -60,7 +61,8 @@ public:
     void make_null_move();
     void unmake_null_move();
 
-    bool is_draw(int ply) const;
+    bool has_legal_moves();
+    bool is_draw(int ply);
     bool is_repetition(int ply) const;
 
     // Parse UCI move string like "e2e4", "e7e8q" against legal moves
@@ -83,6 +85,7 @@ private:
     uint8_t castling_ = NO_CASTLING;
     Square ep_square_ = SQ_NONE;
     int halfmove_clock_ = 0;
+    int plies_from_null_ = 0;
     int fullmove_ = 1;
     Key key_ = 0;
 

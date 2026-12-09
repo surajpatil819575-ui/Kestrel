@@ -3,6 +3,7 @@
 #include "movegen.hpp"
 #include "zobrist.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <sstream>
 
@@ -84,6 +85,7 @@ void Position::clear() {
     castling_ = NO_CASTLING;
     ep_square_ = SQ_NONE;
     halfmove_clock_ = 0;
+    plies_from_null_ = 0;
     fullmove_ = 1;
     key_ = 0;
     history_.clear();
@@ -197,6 +199,7 @@ bool Position::set_fen(const std::string& fen) {
     }
 
     temp.halfmove_clock_ = halfmove >= 0 ? halfmove : 0;
+    temp.plies_from_null_ = temp.halfmove_clock_;
     temp.fullmove_ = fullmove >= 1 ? fullmove : 1;
     temp.key_ = temp.compute_key();
 
@@ -290,6 +293,7 @@ bool Position::make_move(Move m) {
     st.castling = castling_;
     st.ep_square = ep_square_;
     st.halfmove_clock = halfmove_clock_;
+    st.plies_from_null = plies_from_null_;
     st.captured = NO_PIECE;
 
     const Color us = side_;
@@ -307,6 +311,7 @@ bool Position::make_move(Move m) {
     key_ ^= zobrist::CASTLING_KEYS[castling_];
 
     ++halfmove_clock_;
+    ++plies_from_null_;
     if (type_of(moved) == PAWN) {
         halfmove_clock_ = 0;
     }
@@ -415,6 +420,7 @@ void Position::unmake_move(Move m) {
     castling_ = st.castling;
     ep_square_ = st.ep_square;
     halfmove_clock_ = st.halfmove_clock;
+    plies_from_null_ = st.plies_from_null;
 }
 
 void Position::make_null_move() {
@@ -423,6 +429,7 @@ void Position::make_null_move() {
     st.castling = castling_;
     st.ep_square = ep_square_;
     st.halfmove_clock = halfmove_clock_;
+    st.plies_from_null = plies_from_null_;
     st.captured = NO_PIECE;
     history_.push_back(st);
 
@@ -434,6 +441,7 @@ void Position::make_null_move() {
     side_ = ~side_;
     key_ ^= zobrist::SIDE_KEY;
     ++halfmove_clock_;
+    plies_from_null_ = 0;
 }
 
 void Position::unmake_null_move() {
@@ -444,18 +452,31 @@ void Position::unmake_null_move() {
     castling_ = st.castling;
     ep_square_ = st.ep_square;
     halfmove_clock_ = st.halfmove_clock;
+    plies_from_null_ = st.plies_from_null;
+}
+
+bool Position::has_legal_moves() {
+    MoveList pseudo;
+    movegen::generate_pseudo_legal(*this, pseudo);
+    for (int i = 0; i < pseudo.size(); ++i) {
+        if (make_move(pseudo[i])) {
+            unmake_move(pseudo[i]);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Position::is_repetition(int ply) const {
-    const int limit = std::min(halfmove_clock_, static_cast<int>(history_.size()));
+    const int limit = std::min({halfmove_clock_, plies_from_null_, static_cast<int>(history_.size())});
     int reps = 0;
     const int n = static_cast<int>(history_.size());
     for (int i = 2; i <= limit; i += 2) {
         if (history_[n - i].key == key_) {
             ++reps;
-            // Inside search tree, a single repeat after root counts as a draw;
-            // prior to root, require 2 previous occurrences (threefold).
-            if (i < ply || reps >= 2) {
+            // Inside search tree (from root onward, i <= ply), a single repeat counts as a draw;
+            // prior to root (i > ply), require 2 previous occurrences (threefold overall).
+            if (i <= ply || reps >= 2) {
                 return true;
             }
         }
@@ -463,10 +484,13 @@ bool Position::is_repetition(int ply) const {
     return false;
 }
 
-bool Position::is_draw(int ply) const {
+bool Position::is_draw(int ply) {
     if (halfmove_clock_ >= 100) {
-        // Note: checkmate takes precedence over 50-move rule; callers check legality/mates.
-        return true;
+        // Checkmate takes precedence over the fifty-move rule.
+        if (!in_check() || has_legal_moves()) {
+            return true;
+        }
+        return false;
     }
     if (is_repetition(ply)) {
         return true;

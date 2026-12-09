@@ -2,6 +2,7 @@
 #include "position.hpp"
 #include "movegen.hpp"
 #include "search.hpp"
+#include "uci.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -149,6 +150,86 @@ void test_see() {
           "SEE quiet move (= 0)");
 }
 
+void test_repetition_and_fifty_move() {
+    auto apply_uci_moves = [](Position& p, const std::vector<std::string>& moves) {
+        for (const auto& uci : moves) {
+            const Move m = p.parse_uci_move(uci);
+            if (m.is_none() || !p.make_move(m)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // 1. Shuffling moves via UCI `position ... moves` path (Nf3 Nf6 Ng1 Ng8 repeated)
+    Position pos;
+    pos.set_fen(Position::STARTPOS_FEN);
+    check(!pos.is_repetition(0), "Startpos initial occurrence is not repetition");
+
+    check(apply_uci_moves(pos, {"g1f3", "g8f6", "f3g1", "f6g8"}),
+          "Apply first Nf3 Nf6 Ng1 Ng8 cycle");
+    check(!pos.is_repetition(0), "Second occurrence at root is not yet threefold");
+    check(pos.is_repetition(4), "Second occurrence at search ply=4 (returning to root) is detected");
+
+    check(apply_uci_moves(pos, {"g1f3", "g8f6", "f3g1"}),
+          "Apply 3 more plies before third occurrence");
+    check(!pos.is_repetition(0), "Position before f6g8 has only occurred twice");
+
+    // Playing f6g8 completes threefold repetition of startpos
+    check(apply_uci_moves(pos, {"f6g8"}), "Apply f6g8 completing threefold");
+    check(pos.is_repetition(0), "Third occurrence of startpos is detected at ply=0");
+
+    // 2. Irreversible move (pawn move or capture) resets halfmove_clock and prevents false repetition
+    Position pos_irrev;
+    pos_irrev.set_fen(Position::STARTPOS_FEN);
+    apply_uci_moves(pos_irrev, {"g1f3", "g8f6", "f3g1", "f6g8"});
+    check(pos_irrev.halfmove_clock() == 4 && pos_irrev.is_repetition(4),
+          "Before pawn move: halfmove=4 and search-ply repetition active");
+    apply_uci_moves(pos_irrev, {"a2a3"});
+    check(pos_irrev.halfmove_clock() == 0 && !pos_irrev.is_repetition(4) && !pos_irrev.is_repetition(0),
+          "Pawn move resets halfmove clock and clears prior repetition");
+
+    // Capture also resets halfmove clock
+    Position pos_cap;
+    pos_cap.set_fen(Position::STARTPOS_FEN);
+    apply_uci_moves(pos_cap, {"e2e4", "d7d5", "g1f3", "b8c6", "e4d5"});
+    check(pos_cap.halfmove_clock() == 0 && !pos_cap.is_repetition(0),
+          "Capture resets halfmove clock to 0");
+    apply_uci_moves(pos_cap, {"c6b8", "f3g1", "b8c6", "g1f3"});
+    check(!pos_cap.is_repetition(0),
+          "Shuffling once after capture does not falsely report threefold repetition");
+
+    // 3. Fifty-move rule: draw at halfmove_clock >= 100, unless position is checkmate
+    Position pos_50;
+    pos_50.set_fen("4k3/8/8/8/8/8/8/4K2R w - - 99 50");
+    check(!pos_50.is_draw(1), "Halfmove=99 is not a 50-move draw");
+    apply_uci_moves(pos_50, {"h1g1"});
+    check(pos_50.halfmove_clock() == 100 && pos_50.is_draw(1),
+          "Halfmove=100 is a 50-move draw");
+
+    Position pos_50_mate;
+    pos_50_mate.set_fen("6k1/6Q1/6K1/8/8/8/8/8 b - - 100 60");
+    check(!pos_50_mate.is_draw(1), "Checkmate at halfmove=100 is NOT a 50-move draw");
+
+    // Verify search finds mate in 1 reaching halfmove=100 instead of scoring 0
+    Position pos_mate_in_1;
+    pos_mate_in_1.set_fen("6k1/3Q4/6K1/8/8/8/8/8 w - - 99 60");
+    Searcher searcher;
+    SearchLimits limits;
+    limits.max_depth = 3;
+    const SearchResult mate_res = searcher.search(pos_mate_in_1, limits, true);
+    check(mate_res.best_move.to_uci() == "d7g7" && mate_res.score >= SCORE_MATE_IN_MAX,
+          "Search scores mate at halfmove=100 as mate instead of 50-move draw");
+
+    // Verify root search always returns a legal bestmove even when already in threefold repetition
+    Position pos_root_3fold;
+    pos_root_3fold.set_fen(Position::STARTPOS_FEN);
+    apply_uci_moves(pos_root_3fold, {"g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"});
+    limits.max_depth = 4;
+    const SearchResult root_res = searcher.search(pos_root_3fold, limits, true);
+    check(!root_res.best_move.is_none(), "Search at threefold-repeated root still returns a legal move");
+}
+
 void test_perft_suite() {
     struct PerftCase {
         std::string name;
@@ -195,6 +276,7 @@ void test_perft_suite() {
 int main() {
     test_fen_and_zobrist();
     test_see();
+    test_repetition_and_fifty_move();
     test_perft_suite();
 
     if (g_failures > 0) {
