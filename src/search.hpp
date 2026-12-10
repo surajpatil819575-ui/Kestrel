@@ -77,6 +77,7 @@ private:
 
     Move killers_[MAX_PLY][2]{};
     int history_[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
+    Score static_evals_[MAX_PLY + 4]{};
 
     Move pv_table_[MAX_PLY][MAX_PLY]{};
     int pv_length_[MAX_PLY]{};
