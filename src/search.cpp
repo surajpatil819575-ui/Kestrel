@@ -22,6 +22,7 @@ constexpr Score RFP_MARGIN = 80;
 constexpr int FUTILITY_MAX_DEPTH = 3;
 constexpr Score FUTILITY_BASE = 100;
 constexpr Score FUTILITY_MARGIN = 100;
+constexpr Score FUTILITY_NOT_IMPROVING_BONUS = 50;
 
 constexpr int LMR_MAX_INDEX = 64;
 constexpr double LMR_BASE = 0.75;
@@ -281,12 +282,24 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
         }
     }
 
-    // Static evaluation, Reverse Futility Pruning & Null Move Pruning
-    const Score static_eval = in_check ? -SCORE_INF : eval::evaluate(pos);
+    // Static evaluation, improving flag, Reverse Futility Pruning & Null Move Pruning
+    const Score static_eval = in_check ? SCORE_NONE : eval::evaluate(pos);
+    static_evals_[ply] = static_eval;
+
+    bool improving = false;
+    if (!in_check) {
+        if (ply >= 2 && static_evals_[ply - 2] != SCORE_NONE) {
+            improving = (static_eval > static_evals_[ply - 2]);
+        } else if (ply >= 4 && static_evals_[ply - 4] != SCORE_NONE) {
+            improving = (static_eval > static_evals_[ply - 4]);
+        } else {
+            improving = true;
+        }
+    }
 
     if (!is_pv && !in_check && depth <= RFP_MAX_DEPTH &&
         std::abs(beta) < SCORE_MATE_IN_MAX &&
-        static_eval - RFP_MARGIN * depth >= beta) {
+        static_eval - RFP_MARGIN * (depth - (improving ? 1 : 0)) >= beta) {
         return static_eval;
     }
 
@@ -311,10 +324,11 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
     int scores[MAX_MOVES];
     score_moves(pos, list, ply, tt_move, scores);
 
+    const Score futility_alpha = alpha + (improving ? 0 : FUTILITY_NOT_IMPROVING_BONUS);
     const bool can_futility_prune = !is_pv && !in_check &&
         depth <= FUTILITY_MAX_DEPTH &&
         std::abs(alpha) < SCORE_MATE_IN_MAX &&
-        static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha;
+        static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= futility_alpha;
 
     const Color us = pos.side_to_move();
     int legal_moves = 0;
@@ -358,6 +372,9 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
                 reduction = LMR_TABLE[std::min(depth, LMR_MAX_INDEX)][std::min(legal_moves, LMR_MAX_INDEX)];
                 if (is_pv) {
                     --reduction;
+                }
+                if (!improving) {
+                    ++reduction;
                 }
                 const int hist = history_[us][m.from()][m.to()];
                 if (hist >= LMR_HISTORY_POS_THRESHOLD) {
@@ -447,6 +464,7 @@ SearchResult Searcher::search(Position& pos, const SearchLimits& limits, bool si
     tt_.new_search();
 
     std::memset(killers_, 0, sizeof(killers_));
+    std::fill(std::begin(static_evals_), std::end(static_evals_), SCORE_NONE);
     // Age history table rather than wiping completely
     for (int c = 0; c < COLOR_NB; ++c) {
         for (int f = 0; f < SQUARE_NB; ++f) {
