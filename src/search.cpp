@@ -4,6 +4,7 @@
 #include "movegen.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <sstream>
@@ -21,6 +22,35 @@ constexpr Score RFP_MARGIN = 80;
 constexpr int FUTILITY_MAX_DEPTH = 3;
 constexpr Score FUTILITY_BASE = 100;
 constexpr Score FUTILITY_MARGIN = 100;
+
+constexpr int LMR_MAX_INDEX = 64;
+constexpr double LMR_BASE = 0.75;
+constexpr double LMR_DIVISOR = 2.25;
+constexpr int LMR_HISTORY_POS_THRESHOLD = 4096;
+constexpr int LMR_HISTORY_NEG_THRESHOLD = -4096;
+
+constexpr int HISTORY_MAX = 16384;
+constexpr int HISTORY_BONUS_MAX = 1600;
+
+int LMR_TABLE[LMR_MAX_INDEX + 1][LMR_MAX_INDEX + 1]{};
+
+void init_lmr_table() {
+    static bool initialized = false;
+    if (initialized) return;
+    initialized = true;
+
+    for (int d = 1; d <= LMR_MAX_INDEX; ++d) {
+        for (int m = 1; m <= LMR_MAX_INDEX; ++m) {
+            LMR_TABLE[d][m] = static_cast<int>(
+                LMR_BASE + std::log(static_cast<double>(d)) * std::log(static_cast<double>(m)) / LMR_DIVISOR);
+        }
+    }
+}
+
+void update_history(int& entry, int bonus) {
+    const int clamped = std::clamp(bonus, -HISTORY_BONUS_MAX, HISTORY_BONUS_MAX);
+    entry += clamped - entry * std::abs(clamped) / HISTORY_MAX;
+}
 
 int mvv_lva_score(const Position& pos, Move m) {
     if (m.is_en_passant()) {
@@ -96,7 +126,9 @@ std::string format_uci_score(Score score) {
 
 } // namespace
 
-Searcher::Searcher() = default;
+Searcher::Searcher() {
+    init_lmr_table();
+}
 
 int64_t Searcher::elapsed_ms() const {
     const auto now = std::chrono::steady_clock::now();
@@ -284,8 +316,11 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
         std::abs(alpha) < SCORE_MATE_IN_MAX &&
         static_eval + FUTILITY_BASE + FUTILITY_MARGIN * depth <= alpha;
 
+    const Color us = pos.side_to_move();
     int legal_moves = 0;
     int searched_moves = 0;
+    Move quiet_moves[MAX_MOVES]{};
+    int quiet_count = 0;
     Move best_move = Move::none();
     Score best_score = -SCORE_INF;
 
@@ -318,10 +353,23 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
         } else {
             // Late Move Reductions (LMR)
             int reduction = 0;
-            if (!is_pv && !in_check && !gives_check && is_quiet && depth >= 3 && legal_moves >= 4) {
-                reduction = (depth >= 6 && legal_moves >= 8) ? 2 : 1;
-                reduction = std::min(reduction, depth - 2);
-                STATS_INC(lmr_reductions);
+            if (!is_pv && !in_check && !gives_check && is_quiet && depth >= 3 && legal_moves >= 4 &&
+                m != tt_move && m != killers_[ply][0] && m != killers_[ply][1]) {
+                reduction = LMR_TABLE[std::min(depth, LMR_MAX_INDEX)][std::min(legal_moves, LMR_MAX_INDEX)];
+                if (is_pv) {
+                    --reduction;
+                }
+                const int hist = history_[us][m.from()][m.to()];
+                if (hist >= LMR_HISTORY_POS_THRESHOLD) {
+                    --reduction;
+                } else if (hist <= LMR_HISTORY_NEG_THRESHOLD) {
+                    ++reduction;
+                }
+                const int reduced_depth = std::clamp(depth - 1 - reduction, 1, depth - 1);
+                reduction = (depth - 1) - reduced_depth;
+                if (reduction > 0) {
+                    STATS_INC(lmr_reductions);
+                }
             }
 
             score = -negamax(pos, depth - 1 - reduction, ply + 1, -alpha - 1, -alpha, true);
@@ -362,12 +410,20 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
                             killers_[ply][1] = killers_[ply][0];
                             killers_[ply][0] = m;
                         }
-                        int& hist = history_[pos.side_to_move()][m.from()][m.to()];
-                        hist = std::min(hist + depth * depth, 500000);
+                        const int bonus = std::min(depth * depth, HISTORY_BONUS_MAX);
+                        update_history(history_[us][m.from()][m.to()], bonus);
+                        for (int q = 0; q < quiet_count; ++q) {
+                            const Move qm = quiet_moves[q];
+                            update_history(history_[us][qm.from()][qm.to()], -bonus);
+                        }
                     }
                     break;
                 }
             }
+        }
+
+        if (is_quiet) {
+            quiet_moves[quiet_count++] = m;
         }
     }
 
