@@ -23,6 +23,7 @@ constexpr int FUTILITY_MAX_DEPTH = 3;
 constexpr Score FUTILITY_BASE = 100;
 constexpr Score FUTILITY_MARGIN = 100;
 constexpr Score FUTILITY_NOT_IMPROVING_BONUS = 50;
+constexpr Score RFP_IMPROVING_BONUS = 30;
 
 constexpr int LMR_MAX_INDEX = 64;
 constexpr double LMR_BASE = 0.75;
@@ -299,7 +300,7 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
 
     if (!is_pv && !in_check && depth <= RFP_MAX_DEPTH &&
         std::abs(beta) < SCORE_MATE_IN_MAX &&
-        static_eval - RFP_MARGIN * (depth - (improving ? 1 : 0)) >= beta) {
+        static_eval - RFP_MARGIN * depth + (improving ? RFP_IMPROVING_BONUS : 0) >= beta) {
         return static_eval;
     }
 
