@@ -324,7 +324,7 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
     int scores[MAX_MOVES];
     score_moves(pos, list, ply, tt_move, scores);
 
-    const Score futility_alpha = alpha + (improving ? 0 : FUTILITY_NOT_IMPROVING_BONUS);
+    const Score futility_alpha = alpha;
     const bool can_futility_prune = !is_pv && !in_check &&
         depth <= FUTILITY_MAX_DEPTH &&
         std::abs(alpha) < SCORE_MATE_IN_MAX &&
@@ -372,9 +372,6 @@ Score Searcher::negamax(Position& pos, int depth, int ply, Score alpha, Score be
                 reduction = LMR_TABLE[std::min(depth, LMR_MAX_INDEX)][std::min(legal_moves, LMR_MAX_INDEX)];
                 if (is_pv) {
                     --reduction;
-                }
-                if (!improving) {
-                    ++reduction;
                 }
                 const int hist = history_[us][m.from()][m.to()];
                 if (hist >= LMR_HISTORY_POS_THRESHOLD) {
