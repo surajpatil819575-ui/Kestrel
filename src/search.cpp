@@ -34,6 +34,11 @@ constexpr int LMR_HISTORY_NEG_THRESHOLD = -4096;
 constexpr int HISTORY_MAX = 16384;
 constexpr int HISTORY_BONUS_MAX = 1600;
 
+constexpr int ASPIRATION_MIN_DEPTH = 5;
+constexpr Score ASPIRATION_DELTA = 16;
+constexpr Score ASPIRATION_MAX_DELTA = 1000;
+constexpr Score ASPIRATION_WIDEN_OFFSET = 5;
+
 int LMR_TABLE[LMR_MAX_INDEX + 1][LMR_MAX_INDEX + 1]{};
 
 void init_lmr_table() {
@@ -513,16 +518,40 @@ SearchResult Searcher::search(Position& pos, const SearchLimits& limits, bool si
     Score prev_score = 0;
 
     for (int depth = 1; depth <= max_depth; ++depth) {
+        Score delta = ASPIRATION_DELTA;
         Score alpha = -SCORE_INF;
         Score beta = SCORE_INF;
-        if (depth >= 5) {
-            alpha = prev_score - 50;
-            beta = prev_score + 50;
+        if (depth >= ASPIRATION_MIN_DEPTH && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
+            alpha = std::max(prev_score - delta, -SCORE_INF);
+            beta = std::min(prev_score + delta, SCORE_INF);
         }
 
-        Score score = negamax(pos, depth, 0, alpha, beta, true);
-        if (!stopped_.load(std::memory_order_relaxed) && (score <= alpha || score >= beta)) {
-            score = negamax(pos, depth, 0, -SCORE_INF, SCORE_INF, true);
+        Score score = 0;
+        while (true) {
+            score = negamax(pos, depth, 0, alpha, beta, true);
+
+            if (stopped_.load(std::memory_order_relaxed)) {
+                break;
+            }
+
+            if (score >= beta && pv_length_[0] > 0 && !pv_table_[0][0].is_none()) {
+                best.best_move = pv_table_[0][0];
+            }
+
+            if (score <= alpha) {
+                beta = (alpha + beta) / 2;
+                alpha = std::max(score - delta, -SCORE_INF);
+            } else if (score >= beta) {
+                beta = std::min(score + delta, SCORE_INF);
+            } else {
+                break;
+            }
+
+            delta += delta / 2 + ASPIRATION_WIDEN_OFFSET;
+            if (delta > ASPIRATION_MAX_DELTA || std::abs(score) >= SCORE_MATE_IN_MAX) {
+                alpha = -SCORE_INF;
+                beta = SCORE_INF;
+            }
         }
 
         if (stopped_.load(std::memory_order_relaxed) && depth > 1) {
