@@ -110,7 +110,7 @@ Supported time controls in `scripts/sprt.ps1`:
 
 Every search and evaluation hypothesis is developed on an isolated branch and tested in self-play via `fastchess`. **Only `H1`-accepted (Elo-gaining) branches are merged into `main`**; regressed or inconclusive experiments (`H0` accepted) are preserved unmerged on their branches as a transparent R&D record.
 
-### Interactive Branch & Merge Graph
+### Branch & Merge Graph
 
 ```mermaid
 gitGraph
