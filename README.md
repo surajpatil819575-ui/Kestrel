@@ -1,4 +1,4 @@
-## Evolutionary Search & SPRT Testing Log
+# Kestrel — C++20 Bitboard Chess Engine
 
 <p align="left">
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++20" />
@@ -52,16 +52,12 @@ Kestrel/
 
 ## Building & Testing
 
-### Interactive Branch & Merge Graph
+```powershell
+# Build optimized Release binary + run unit & perft tests
+.\build.ps1 -Mode release -Test
 
-```mermaid
-gitGraph
-   commit id: "1c042d1 Initial C++20 baseline"
-   branch feat/see-ordering
-   checkout feat/see-ordering
-   commit id: "6373c5d SEE capture ordering & qsearch"
-   checkout main
-   merge feat/see-ordering id: "+44.78 Elo (H1)" tag: "v0.2-see"
+# Build Stats/Diagnostic binary (prints TT/NMP/LMR stats via `info string`)
+.\build.ps1 -Mode stats
 
 # Build both Release & Stats (with tests)
 .\build.ps1 -Mode all -Test
@@ -81,17 +77,17 @@ ctest --test-dir build --output-on-failure
 
 Run `.\build\release\kestrel.exe` and enter UCI or developer commands:
 
-| Release / Branch | Feature Tested | Games | Score | Elo (`±95%`) | LLR | Status |
-|---|---|---:|---:|---:|---:|---|
-| [`v0.2-see`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/see-ordering) | SEE capture ordering & qsearch pruning | 1,412 | 56.41% | **+44.78 ± 15.19** | +2.95 | ✅ Merged (`H1`) |
-| [`fix/repetition-detection`](https://github.com/surajpatil819575-ui/Kestrel/tree/fix/repetition-detection) | Root repetition boundary tweaks | 5,080 | 48.70% | -9.03 ± 7.48 | -2.95 | ❌ Discarded (`H0`) |
-| [`v0.3-lazy-see`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/lazy-see-clean) | Lazy SEE in negamax & quiescence | 5,232 | 51.83% | **+12.76 ± 7.44** | +2.96 | ✅ Merged (`H1`) |
-| [`v0.4-futility`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/futility-pruning) | Reverse Futility & Futility Pruning | 606 | 65.51% | **+111.46 ± 23.81** | +2.96 | ✅ Merged (`H1`) |
-| [`v0.5-lmr-history`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/lmr-history) | Log LMR table & gravity history | 4,288 | 52.22% | **+15.40 ± 8.33** | +2.97 | ✅ Merged (`H1`) |
-| [`feat/improving-flag`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/improving-flag) | Improving flag in RFP, FP & LMR (v1) | 3,806 | 48.11% | -13.15 ± 8.91 | -2.96 | ❌ Discarded (`H0`) |
-| [`feat/improving-rfp`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/improving-rfp) | Improving flag restricted to RFP only | 2,630 | 47.07% | -20.37 ± 10.88 | -2.98 | ❌ Discarded (`H0`) |
-| [`v0.6-improving`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/improving-v2) | Improving flag v2 (fixed RFP bonus) | 6,228 | 51.57% | **+10.88 ± 6.73** | +2.95 | ✅ Merged (`H1`) |
-| [`v0.7-aspiration`](https://github.com/surajpatil819575-ui/Kestrel/tree/feat/aspiration-windows) | Gradual root aspiration window loop | 3,278 | 52.82% | **+19.63 ± 9.59** | +2.95 | ✅ Merged (`H1`) |
+```text
+uci
+isready
+position startpos
+perft 5
+divide 2
+bench 8
+position fen 1r3rk1/pp3ppp/2p1b3/3nNn2/2BPN3/8/PP3PPP/3RR1K1 w - - 6 19
+go movetime 1000
+quit
+```
 
 ---
 
